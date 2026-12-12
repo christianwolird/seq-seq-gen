@@ -1,5 +1,34 @@
 # Sequoia experiments on frank and plato
 
+## Status at stop on 2026-12-12
+
+The user stopped the work during the native Rust setup request for plato.
+Rust and Cargo were absent when checked after the stop. Plato's shell startup
+files showed no Rust PATH changes, and the benchmark processes had exited.
+The earlier private CUDA 10.2 toolkit remains in
+`~/sequoia-cuda.2WLzEPBX` on plato. The ARM64 Rust target added on frank
+for cross-compilation was removed after the stop. Frank's stable Rust
+toolchain again lists only its original x86_64 target.
+
+The local and GitHub `plato` branches were at `9ed5b0f` at the stop.
+Source and Git history are on frank. The original generator and sequence
+match `main`. The branch's CPU and CUDA generators are experiments.
+
+The last comparison computed term 4,096 from the same 4,095-term prefix.
+Values are median wall seconds across five trials after one warm-up, including
+process startup and prefix loading. Every trial matched the checked-in result.
+
+| Machine | Original Rust | Fastest measured new method |
+| --- | ---: | ---: |
+| frank | 0.473 s | 0.0082 s, CPU |
+| plato | 1.980 s | 0.0268 s, CPU |
+
+The original Rust executable for plato was cross-compiled on frank. The GTX
+970 on frank was faster for the five warm terms near 16,000 (0.111 s CUDA vs
+0.315 s CPU total). Plato's CPU led on that same workload (1.771 s CPU vs
+1.888 s CUDA). The follow-up benchmarks used scratch builds. Frank's temporary
+CUDA 12.8 toolkit included a compatibility edit to its own headers.
+
 The experiment keeps the original Rust generator and checked-in sequence in
 place. The handoff's C++17 implementation is the CPU reference. The prefix blob
 on frank is `166666beed5eb05877ba01c7669a48cacfa51823`.
