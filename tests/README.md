@@ -1,120 +1,82 @@
-# Benchmarks
+# Desktop benchmarks
 
-The benchmark programs generate terms from scratch. They do not read from or
-write to `results/sequence.txt`.
+AMD Ryzen 5 3600X (6 cores, 12 threads), 16 GiB RAM, GeForce GTX 970
+(4 GiB), NVIDIA 580.196.07, Rust 1.97.0, Cargo release profile. The CPU uses
+12 Rayon workers from term 512. Rust launches OpenCL kernels for the GPU
+search and verifies possible gaps on the CPU.
 
-All benchmarked versions generate the same sequence. The framework comparison
-uses the same naive incremental search and varies only how previously used
-branch heights are stored and checked.
+## From scratch
 
-The Python benchmark uses a plain `set` for branch-height membership checks.
-The Rust framework benchmarks cover two bitmap representations: `dense`, a
-single growing `Vec<u64>`, and `chunked`, a `HashMap` whose values are `u64`
-bitmap words. Each benchmark script runs one framework or algorithm only.
+Seconds to generate all terms through each index. The three bitmap columns
+are historical desktop measurements. New results through 4,096 are medians
+of five fresh processes per backend after one untimed run, alternating CPU
+and GPU. Each run recorded cumulative times at powers of two. The last two
+rows are checkpoints from a single full run per backend.
 
-The current generator uses the dense Rust modular bucket approach because it is
-the fastest of these measured implementations for the tested term counts.
+| Terms | Naive bitmap | Modular | Modular ×8 | Band CPU | Band GPU | GPU with setup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.0002 | — | — | 0.000064 | 0.00217 | 0.0633 |
+| 64 | 0.0031 | — | — | 0.000237 | 0.00366 | 0.0648 |
+| 128 | 0.0458 | 0.0008 | 0.0393 | 0.000934 | 0.00682 | 0.0681 |
+| 256 | 0.7996 | 0.0065 | 0.1018 | 0.00428 | 0.0143 | 0.0754 |
+| 512 | 17.2664 | 0.0669 | 0.3072 | 0.0233 | 0.0336 | 0.0942 |
+| 1,024 | 367.9468 | 0.9685 | 1.2507 | 0.0957 | 0.0903 | 0.1512 |
+| 2,048 | — | 14.6916 | 7.1334 | 0.4736 | 0.2930 | 0.3547 |
+| 4,096 | — | 467.9203 | 126.9103 | 2.6425 | 1.1367 | 1.1987 |
+| 8,192 | — | — | — | 17.0774 | 5.0761 | 5.1514 |
+| 16,000 | — | — | — | 111.3463 | 22.8703 | 22.9457 |
 
-## Framework Comparison
+At 4,096 the CPU was **48×** and the GPU with setup **106×** faster than
+the previous eight-thread generator. Including setup, the GPU first beat
+the new CPU at the 2,048 checkpoint.
 
-Single-run benchmark timings on the author's desktop PC:
+Times include band planning, computation, transfers and exact gap checks.
+They exclude file I/O, prefix parsing, comparison with saved results and
+printing. GPU setup includes context creation, kernel build or cache load
+and buffer allocation. Its median was 61 ms on the 4,096 workload. The
+first build with an empty driver cache can take longer. Medians of totals
+are calculated per run before rounding.
 
-| Terms | Python set | Rust bitmap (chunked) | Rust bitmap (dense) |
-|---:|---:|---:|---:|
-| 32 | 0.0056s | 0.0009s | 0.0002s |
-| 64 | 0.0876s | 0.0146s | 0.0031s |
-| 128 | 1.8557s | 0.2315s | 0.0458s |
-| 256 | 40.6220s | 5.8836s | 0.7996s |
-| 512 | 1087.6581s | 173.7632s | 17.2664s |
+## Resume from a saved prefix
 
-The scaling table shows how much slower each method became when the requested
-term count doubled.
+Median milliseconds for the requested terms only, using the same five-run
+protocol. The first three rows include setup. The last row measures five
+warm terms in the same process after computing 15,996.
 
-| Transition | Python set | Rust bitmap (chunked) | Rust bitmap (dense) |
-|---:|---:|---:|---:|
-| 32 -> 64 | 15.6x | 16.2x | 15.5x |
-| 64 -> 128 | 21.2x | 15.9x | 14.8x |
-| 128 -> 256 | 21.9x | 25.4x | 17.5x |
-| 256 -> 512 | 26.8x | 29.5x | 21.6x |
+| Terms computed | CPU | GPU |
+| --- | ---: | ---: |
+| 4,096 only | 3.10 | 61.18 |
+| 8,192 only | 7.04 | 61.12 |
+| 15,996–16,001 | 122.35 | 80.56 |
+| 15,997–16,001 warm | 106.97 | 16.23 |
 
-### Framework Benchmark Instructions
+The earlier desktop prototypes recorded 315 ms CPU and 111 ms CUDA for
+the same five warm terms. The Rust/OpenCL implementation took about
+3.25 ms per term and was 6.6× faster than the new CPU on this workload.
 
-Run the Python set benchmark with:
+## Reproduce
 
-```bash
-python3 tests/framework_comparison/python_set_bench.py 100
+Run from the repository root. Omit `--features gpu` and the GPU commands
+for a CPU-only build. The benchmark prints the index, value, term seconds
+and cumulative seconds. GPU setup is printed separately. It checks every
+available saved value and never writes results.
+
+```sh
+cargo test --release
+cargo test --release --features gpu -- --ignored --test-threads=1
+cargo build --release --features gpu
+target/release/sequoia bench 4096
+target/release/sequoia --gpu bench 4096
+target/release/sequoia bench 15996 16001
+target/release/sequoia --gpu bench 15996 16001
 ```
 
-Compile the Rust bitmap benchmarks:
+Use `bench 16000` for a full run or `bench 4096 4096` for one term.
+Both backends matched all 16,000 saved rows and the independently verified
+next three values of 95,019,409,778, 87,486,298,509 and 94,587,098,177.
+They also agreed with each other through 16,020 in memory.
 
-```bash
-rustc -O tests/framework_comparison/rust_dense_bitmap_bench.rs -o tests/framework_comparison/rust_dense_bitmap_bench
-rustc -O tests/framework_comparison/rust_chunked_bitmap_bench.rs -o tests/framework_comparison/rust_chunked_bitmap_bench
-```
-
-Run each Rust bitmap benchmark:
-
-```bash
-tests/framework_comparison/rust_dense_bitmap_bench 100
-tests/framework_comparison/rust_chunked_bitmap_bench 100
-```
-
-## Algorithm Comparison
-
-All algorithm comparison timings use dense Rust bitmaps.
-
-| Terms | Naive incremental | Modular jumping | Modular + x8 Multithreading |
-|---:|---:|---:|---:|
-| 128 | 0.0458s | 0.0008s | 0.0393s |
-| 256 | 0.7996s | 0.0065s | 0.1018s |
-| 512 | 17.2664s | 0.0669s | 0.3072s |
-| 1024 | 367.9468s | 0.9685s | 1.2507s |
-| 2048 | N/A | 14.6916s | 7.1334s |
-| 4096 | N/A | 467.9203s | 126.9103s |
-
-| Transition | Naive incremental | Modular jumping | Modular + x8 Multithreading |
-|---:|---:|---:|---:|
-| 128 -> 256 | 17.5x | 8.1x | 2.6x |
-| 256 -> 512 | 21.6x | 10.3x | 3.0x |
-| 512 -> 1024 | 21.3x | 14.5x | 4.1x |
-| 1024 -> 2048 | N/A | 15.2x | 5.7x |
-| 2048 -> 4096 | N/A | 31.8x | 17.8x |
-
-### Algorithm Benchmark Instructions
-
-Compile the modular jumping benchmark with:
-
-```bash
-rustc -O tests/algorithm_comparison/modular_jumping_bench.rs -o tests/algorithm_comparison/modular_jumping_bench
-```
-
-Compile the multithreaded modular jumping benchmark with:
-
-```bash
-rustc -O tests/algorithm_comparison/multithreaded_modular_jumping_bench.rs -o tests/algorithm_comparison/multithreaded_modular_jumping_bench
-```
-
-Compile the clumped multithreaded benchmark, which assigns 100 modular buckets
-per worker job, with:
-
-```bash
-rustc -O tests/algorithm_comparison/clumped_multithreaded_modular_jumping_bench.rs -o tests/algorithm_comparison/clumped_multithreaded_modular_jumping_bench
-```
-
-Run the modular jumping benchmark:
-
-```bash
-tests/algorithm_comparison/modular_jumping_bench 100
-```
-
-Run the multithreaded modular jumping benchmark with a fixed worker count:
-
-```bash
-tests/algorithm_comparison/multithreaded_modular_jumping_bench 100 4
-```
-
-Run the clumped multithreaded benchmark with a fixed worker count:
-
-```bash
-tests/algorithm_comparison/clumped_multithreaded_modular_jumping_bench 100 4
-```
+The [algorithm](algorithm_comparison) and [storage](framework_comparison)
+benchmarks remain available for historical comparisons. Compile individual
+Rust files with `rustc -O` and pass the term count, followed by the worker
+count for threaded variants.

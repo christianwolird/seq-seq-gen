@@ -1,158 +1,52 @@
-# Sequoia Sequence Generator
-
-This repository generates terms of the **sequoia sequence**.
+# Sequoia sequence generator
 
 ![Direct scatter plot of the sequoia sequence](docs/images/direct_scatter.png)
 
-The name comes from a tree analogy. Each term represents one tree, and that tree puts out branches at evenly spaced heights. The term value is the height of the tree's lowest branch. The arithmetic progression generated from that term represents all branch heights on that tree.
+Tree `n` has `n` branches spaced `n` units apart. Its lowest branch, `a(n)`, is
+the smallest positive integer `x` for which none of the heights
+`x + k*n` for `0 <= k < n` occurred on an earlier tree.
 
-For tree `n`, the branch spacing is `n`, and the tree has `n` branches:
+The first ten terms are `1, 2, 3, 7, 8, 14, 22, 31, 40, 60`. The
+[plots](scripts/plotting/README.md) explore the sequence and its conjectured
+growth proportional to `n³ / log(n)`.
 
-```text
-x, x + n, x + 2n, ..., x + (n - 1)n
+## Generate terms
+
+Run from the repository root with stable Rust and Cargo. Choose one command
+to extend [the sequence](results/sequence.txt) through term 16,001.
+
+```sh
+# CPU
+cargo run --release -- 16001
+
+# GPU with an OpenCL driver
+cargo run --release --features gpu -- --gpu 16001
 ```
 
-The sequoia sequence chooses the smallest possible `x` for each tree such that none of its branch heights collide with any branch height from an earlier tree.
+Both commands resume from the saved `index value` pairs and sync each new
+line to disk. Run one writer at a time. The generator trusts the saved values
+and stops on malformed rows. The existing `python3 scripts/generate.py 16001`
+command also runs the CPU version.
 
-Metaphorically:
+Use the CPU for a single new term on this desktop. The GPU pays a startup
+cost and wins on longer runs. See [timings and read-only benchmarks](tests/README.md).
 
-- each term is a tree's lowest branch;
-- each arithmetic progression is that tree's full set of branch heights;
-- branches from different trees must not tangle;
-- each new tree places its branches as low as possible;
-- each new tree increases its branch spacing by one.
+## How the search works
 
-## Definition
+For a fixed `n`, write each previous height as `1 + b*n² + q*n + r`,
+where `0 <= q,r < n`. Each band `b` has `n` rows and columns. A new
+tree needs `n` consecutive free rows in one column. Each earlier tree spans
+less than `n²` heights, so it contributes to at most two bands.
 
-Let `a(n)` be the sequoia sequence.
+1. Mark occupied row ranges in a small mask per column. Rust uses parallel
+   CPU workers or launches OpenCL kernels to build and compare these masks.
+2. A gap of length `n` cannot fit between two occupied rows in one band.
+   If the previous band's last occupied range has a larger row index than the
+   current band's first occupied range, discard that column. Keep ties and empty columns.
+3. Rust checks the remaining bands in order using exact row positions.
+   A gap fits when the previous last row is strictly less than the current
+   first row, measured within their bands. The lowest start in the first
+   successful band wins. Later gaps must start later.
 
-For each positive integer `n`, `a(n)` is the smallest positive integer `x` such that the set
-
-```text
-{x + kn : 0 <= k < n}
-```
-
-is disjoint from every previously used branch height.
-
-After choosing `a(n)`, all values
-
-```text
-a(n), a(n) + n, a(n) + 2n, ..., a(n) + (n - 1)n
-```
-
-are marked as used.
-
-The sequence begins:
-
-```text
-1, 2, 3, 7, 8, 14, 22, 31, 40, 60, ...
-```
-
-Equivalently, the first few trees are:
-
-```text
-n = 1, a(1) = 1   →  1
-n = 2, a(2) = 2   →  2, 4
-n = 3, a(3) = 3   →  3, 6, 9
-n = 4, a(4) = 7   →  7, 11, 15, 19
-n = 5, a(5) = 8   →  8, 13, 18, 23, 28
-```
-
-## Goal
-
-The goals of this project are simple:
-
-1. Generate more terms of the sequoia sequence.
-2. Find patterns.
-
-One current conjecture is that the sequence grows approximately like
-
-```text
-n^3 / log(n)
-```
-
-up to a constant factor.
-
-## Current Method
-
-The current approach is still a greedy algorithm, but it searches candidates by
-modular bucket.
-
-For each `n`, it first tests candidate starting heights congruent to `0 mod n`,
-then `1 mod n`, then `2 mod n`, and so on. Within a bucket, it checks the
-candidate's arithmetic progression from largest height to smallest. If
-`x + kn` is already used, then `x`, `x + n`, ..., `x + kn` cannot be valid
-starting heights in that bucket, so the search jumps directly to
-`x + (k + 1)n`.
-
-The `scripts/generate.py` entry point compiles and runs the Rust modular
-dense-bitmap generator. Used branch heights are stored in a growing `Vec<u64>`
-bitmap.
-
-Run:
-
-```bash
-python3 scripts/generate.py <target number of terms>
-```
-
-The generator prints progress updates to the terminal as it finds new
-terms. For example:
-
-```text
-Sequoia(2001) = 231621384  [16.1s]
-Sequoia(2002) = 242082158  [19.0s]
-Sequoia(2003) = 240326372  [17.0s]
-```
-
-The generated terms are also written to:
-
-```text
-results/sequence.txt
-```
-
-Each line has the format:
-
-```text
-<index> <term>
-```
-
-For example:
-
-```text
-10 60
-11 82
-12 83
-```
-
-means `a(10) = 60`.
-
-## Repository Layout
-
-```text
-.
-├── scripts/
-│   ├── generate.py                      Sequence generation entry point
-│   │
-│   └── plotting/
-│       ├── README.md
-│       ├── direct_scatter_plot.py       Direct scatter plot of sequence
-│       ├── drop_distribution.py         Plot distribution of "dropped" terms
-│       └── normalized_scatter_plot.py   Plot the sequence's "residue"
-│
-├── src/
-│   ├── brute_generate.rs                Naive incremental generator
-│   └── modular_generate.rs              Modular jumping generator
-│
-├── tests/
-│   ├── README.md
-│   ├── algorithm_comparison/            Incremental vs modular benchmarks
-│   └── framework_comparison/            Python vs Rust benchmarks mostly
-│
-└── results/
-    └── sequence.txt                     Generated sequence terms
-```
-
-## More Documentation
-
-- [Plotting](scripts/plotting/README.md)
-- [Benchmarks](tests/README.md)
+The search takes at most `O(n²)` work per term on the CPU and uses `O(n)`
+working storage with bounded batches. No bitmap of the entire canopy is needed.

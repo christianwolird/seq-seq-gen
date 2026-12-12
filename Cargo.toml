@@ -1,0 +1,11 @@
+[package]
+name = "sequoia"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+gpu = ["dep:opencl3"]
+
+[dependencies]
+rayon = "1.11"
+opencl3 = { version = "0.12.4", optional = true }
