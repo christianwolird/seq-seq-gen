@@ -14,6 +14,11 @@ const BATCH: usize = 256;
 const THREADS: usize = 128;
 const MAX_CELLS: usize = 1 << 22;
 
+fn tile_columns(local_bytes: usize, kernel_bytes: usize) -> usize {
+    // Each atomic uint holds two 16-bit masks. Only whole words fit.
+    local_bytes.saturating_sub(kernel_bytes) / 4 * 2
+}
+
 pub struct Gpu {
     queue: CommandQueue,
     group: usize,
@@ -40,17 +45,27 @@ impl Gpu {
         let device = Device::new(id);
         eprintln!("Using {}", device.name()?);
         let context = Context::from_device(&device)?;
-        let tile = device.local_mem_size()? as usize / 4 * 2;
-        // Specialize away tiling and 64-bit division for desktop-sized runs.
-        let options = match (limit > tile, limit > 65536) {
-            (false, false) => "",
-            (true, false) => "-DTILED",
-            (false, true) => "-DWIDE",
-            (true, true) => "-DTILED -DWIDE",
+        let local_bytes = device.local_mem_size()? as usize;
+        // Skip the untiled build if even the masks alone cannot fit.
+        let mut tiled = limit > tile_columns(local_bytes, 0);
+        let (program, mark, tile) = loop {
+            let options = match (tiled, limit > 65536) {
+                (false, false) => "",
+                (true, false) => "-DTILED",
+                (false, true) => "-DWIDE",
+                (true, true) => "-DTILED -DWIDE",
+            };
+            let program =
+                Program::create_and_build_from_source(&context, include_str!("gpu.cl"), options)?;
+            let mark = Kernel::create(&program, "mark")?;
+            // Query each variant before setting the dynamic local buffer so
+            // the reported usage covers only the kernel's own storage.
+            let tile = tile_columns(local_bytes, mark.get_local_mem_size(id)? as usize);
+            if tiled || limit <= tile {
+                break (program, mark, tile);
+            }
+            tiled = true;
         };
-        let program =
-            Program::create_and_build_from_source(&context, include_str!("gpu.cl"), options)?;
-        let mark = Kernel::create(&program, "mark")?;
         let group = mark.get_work_group_size(id)?.min(1024) / THREADS * THREADS;
 
         if group == 0 || tile == 0 {
@@ -155,6 +170,29 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_reserves_kernel_storage_and_rounds_down_to_whole_words() {
+        assert_eq!(tile_columns(49152, 0), 24576);
+        assert_eq!(tile_columns(49152, 1), 24574);
+        assert_eq!(tile_columns(49152, 4), 24574);
+        assert_eq!(tile_columns(49152, 5), 24572);
+        assert_eq!(tile_columns(8, 5), 0);
+        assert_eq!(tile_columns(8, 9), 0);
+    }
+
+    #[test]
+    #[ignore = "requires an OpenCL GPU"]
+    fn mark_at_48_kib_boundary() {
+        // On the GTX 970 these masks alone fit, but kernel overhead forces
+        // the last column into a second tile. Use synthetic tree starts so
+        // the regression test does not require a saved 24,574-term prefix.
+        let n = 24_575;
+        let mut device = Gpu::new(n).unwrap();
+        let terms: Vec<_> = (1..n as u64).collect();
+        assert_eq!(device.next(&terms).unwrap(), cpu::next(&terms));
+    }
+
     #[test]
     #[ignore = "requires an OpenCL GPU"]
     fn wide_offsets_and_multiple_tiles() {
