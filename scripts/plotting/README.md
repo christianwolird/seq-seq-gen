@@ -43,6 +43,22 @@ python3 scripts/plotting/direct_scatter_plot.py --output docs/images/direct_scat
 python3 scripts/plotting/direct_scatter_plot.py --log --output docs/images/direct_scatter_log.png
 ```
 
+## Parity Scatter Plot
+
+Colors each point by the parity of its index and value.
+
+| Index `n` | Even `a(n)` | Odd `a(n)` |
+| --- | --- | --- |
+| Even | Red | Green |
+| Odd | Blue | Yellow |
+
+The axes are linear by default. Use `--log` for log-log axes or `--output` to save the plot.
+
+```bash
+python3 scripts/plotting/parity_scatter_plot.py
+python3 scripts/plotting/parity_scatter_plot.py --log --output docs/images/parity_scatter_log.png
+```
+
 ## Full Canopy Scatter Plot
 
 Plots the sequence terms `(n, a(n))` in blue and every additional branch height
